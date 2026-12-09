@@ -3,22 +3,8 @@ import { prisma } from "@/lib/prisma";
 import type { Template } from "@prisma/client";
 
 const HEADER: Record<string, string> = {
-  instagram_dm: "💬 Нове повідомлення в директ від",
-  instagram_comment: "💬 Новий коментар від",
-};
-
-const TIER_LABEL: Record<string, string> = {
-  A: "Tier A — низький ризик",
-  B: "Tier B — сенситив",
-  C: "Tier C — токсичний / критичний",
-  escalate: "повторне звернення / низька впевненість",
-};
-
-const RECOMMENDATION_LABEL: Record<string, string> = {
-  reply: "відповісти",
-  ignore: "ігнорувати",
-  delete: "видалити",
-  move_to_dm: "перенести в директ",
+  instagram_dm: "💬 Нове повідомлення в директ",
+  instagram_comment: "💬 Новий коментар",
 };
 
 export type CardEvent = {
@@ -34,6 +20,7 @@ export type CardEvent = {
   recommendation?: string | null;
   aiNote?: string | null;
   needsHumanCheck?: boolean;
+  createdAt?: Date;
 };
 
 /** Looks up the Template row for an event's category, if any — used for
@@ -53,72 +40,38 @@ function usernameLabel(event: CardEvent): string {
     : escapeHtml(event.senderId);
 }
 
-/** Only when a FAQ category was actually recognised — "не визначено" and
- * the reaction label are noise on the card. */
-function categoryLine(event: CardEvent): string | null {
-  if (!event.categoryId || event.draftSource === "rule") return null;
-  const tier = event.tier ? TIER_LABEL[event.tier] : undefined;
-  return `Категорія: ${escapeHtml(event.categoryId)}${tier ? ` (${tier})` : ""}`;
+function formatWhen(date: Date): string {
+  const tz = { timeZone: "Europe/Kyiv" } as const;
+  const day = date.toLocaleDateString("uk-UA", { ...tz, day: "numeric", month: "long" });
+  const time = date.toLocaleTimeString("uk-UA", { ...tz, hour: "2-digit", minute: "2-digit" });
+  return `${day}, ${time}`;
 }
 
 /**
- * Renders the single Telegram message representing one IncomingEvent.
- * The same card is edited in place through its whole lifecycle (new ->
- * editing -> sent / skipped) — one message per Instagram interaction.
- *
- * Every event has a proposed reply now (template, AI draft, rule-based
- * reaction or fallback) and the same three buttons; Tier C no longer has a
- * separate "no reply" format.
+ * Renders the single Telegram message representing one IncomingEvent,
+ * edited in place through its lifecycle (new -> editing -> sent / skipped).
+ * Deliberately minimal: who, what, when, the proposed reply, and the status
+ * line (`extra`) after an action. No categories / recommendations / flags.
  */
 export function buildCardText(
   event: CardEvent,
-  template: Template | null,
+  _template?: Template | null,
   extra?: string,
 ): string {
-  const header = HEADER[event.source] ?? `💬 ${escapeHtml(event.source)} від`;
-  const lines = [`${header} ${usernameLabel(event)}`, `"${escapeHtml(event.text)}"`];
+  const header = HEADER[event.source] ?? "💬 Нове повідомлення";
+  const who = usernameLabel(event);
+  const when = event.createdAt ? ` · ${formatWhen(event.createdAt)}` : "";
 
-  const category = categoryLine(event);
-  if (category) lines.push("", category);
-
-  lines.push(
+  const lines = [
+    `<b>${header}</b>`,
+    `${who}${when}`,
+    escapeHtml(event.text),
     "",
-    "Пропонована відповідь:",
+    "<b>Запропонована відповідь</b>",
     event.proposedReply
-      ? `"${escapeHtml(event.proposedReply)}"`
+      ? escapeHtml(event.proposedReply)
       : "— (немає, натисни ✏️ Редагувати)",
-  );
-
-  // Kept short: "відповісти" is implied by the draft itself, so only the
-  // non-default recommendations (ignore / delete / move to DM) are shown.
-  const extraLines: string[] = [];
-  if (
-    event.draftSource !== "template" &&
-    event.recommendation &&
-    event.recommendation !== "reply"
-  ) {
-    const label = RECOMMENDATION_LABEL[event.recommendation] ?? event.recommendation;
-    extraLines.push(`💡 Рекомендація: ${escapeHtml(label)}`);
-  }
-
-  const placeholder = event.draftSource === "template" && template?.hasPlaceholder;
-  if (event.needsHumanCheck || placeholder) {
-    const note = event.needsHumanCheck && event.aiNote ? ` — ${escapeHtml(event.aiNote)}` : "";
-    extraLines.push(`⚠️ Перевір перед відправкою${note}`);
-  }
-  if (extraLines.length > 0) lines.push("", ...extraLines);
-
-  // Tier C reference answers from the FAQ, kept under the draft as one block.
-  if (
-    template?.tier === "C" &&
-    event.draftSource !== "template" &&
-    template.textVariants.length > 0
-  ) {
-    lines.push("", "Приклади з FAQ (для довідки):");
-    template.textVariants.forEach((variant, i) => {
-      lines.push(`${i + 1}. "${escapeHtml(variant)}"`);
-    });
-  }
+  ];
 
   if (extra) lines.push("", extra);
 

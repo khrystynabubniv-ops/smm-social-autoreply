@@ -11,7 +11,7 @@ import {
   DRAFT_SYSTEM_PROMPT,
 } from "@/lib/draftReply";
 import { buildCardText } from "@/lib/eventCard";
-import type { Template } from "@prisma/client";
+import { applyGreeting } from "@/lib/greeting";
 
 const OWN = "17841400000000000";
 const cfg = { ownAccountId: OWN, ownUsernames: ["universe.group"] };
@@ -121,51 +121,43 @@ test("draft with email/link/number gets forced human check", () => {
   assert.match(r.note, /email/);
 });
 
-// --- Telegram card ---
-const tierC = { tier: "C", textVariants: ["Системні перепрацювання — не норма для нас."], hasPlaceholder: false } as Template;
-
-test("AI-draft card: label, recommendation, check flag, FAQ examples", () => {
+// --- Telegram card: who / what / when / reply only ---
+test("card: bold headers, no categories / recommendation / flags", () => {
   const text = buildCardText({
-    source: "instagram_comment", senderUsername: "anna", senderId: "1",
-    text: "У вас всі перепрацьовують", proposedReply: "Чуємо тебе. Напиши нам у директ?",
-    categoryId: "6.2", tier: "C", confidence: 0.9, draftSource: "ai",
-    recommendation: "move_to_dm", aiNote: "Чутлива тема", needsHumanCheck: true,
-  }, tierC);
-  console.log("\n----- card (AI, Tier C) -----\n" + text);
-  assert.match(text, /💬 Новий коментар від @anna/);
-  assert.doesNotMatch(text, /🤖/);
-  assert.match(text, /💡 Рекомендація: перенести в директ/);
-  assert.match(text, /⚠️ Перевір перед відправкою — Чутлива тема/);
-  assert.match(text, /Приклади з FAQ/);
-});
-
-test("uncategorised AI draft 'reply': no category, no AI label, no recommendation", () => {
-  const text = buildCardText({
-    source: "instagram_dm", senderUsername: null, senderId: "305",
+    source: "instagram_dm", senderUsername: null, senderId: "30585001251100427",
     text: "вам дякую!", proposedReply: "Дякуємо, що написали 🙂",
-    categoryId: null, tier: "escalate", confidence: 0.2, draftSource: "ai",
-    recommendation: "reply", aiNote: "Просто вдячне повідомлення", needsHumanCheck: false,
+    categoryId: "6.2", tier: "C", confidence: 0.9, draftSource: "ai",
+    recommendation: "move_to_dm", aiNote: "note", needsHumanCheck: true,
+    createdAt: new Date("2026-12-09T15:26:00Z"),
   }, null);
-  console.log("\n----- card (AI, reply) -----\n" + text);
-  assert.doesNotMatch(text, /Категорія|🤖|💡|⚠️/);
+  console.log("\n----- card -----\n" + text);
+  assert.equal(text, [
+    "<b>💬 Нове повідомлення в директ</b>",
+    "30585001251100427 · 9 грудня, 17:26",
+    "вам дякую!",
+    "",
+    "<b>Запропонована відповідь</b>",
+    "Дякуємо, що написали 🙂",
+  ].join("\n"));
 });
 
-test("reaction card: no category line", () => {
+test("card escapes HTML in user text and draft; status line appended", () => {
   const text = buildCardText({
-    source: "instagram_comment", senderUsername: "k", senderId: "1", text: "4",
-    proposedReply: "🙌", categoryId: null, tier: null, confidence: null,
-    draftSource: "rule", recommendation: "reply", aiNote: "Просто реакція", needsHumanCheck: false,
-  }, null);
-  assert.doesNotMatch(text, /Категорія|💡/);
+    source: "instagram_comment", senderUsername: "a<b>", senderId: "1",
+    text: "<i>hi</i> & co", proposedReply: "<b>x</b>",
+    categoryId: null, tier: null, confidence: null,
+  }, null, "✅ Надіслано о 17:34");
+  assert.match(text, /^<b>💬 Новий коментар<\/b>\n@a&lt;b&gt;\n&lt;i&gt;hi&lt;\/i&gt; &amp; co/);
+  assert.match(text, /&lt;b&gt;x&lt;\/b&gt;\n\n✅ Надіслано о 17:34$/);
 });
 
-test("template card: no AI label, no recommendation line", () => {
-  const text = buildCardText({
-    source: "instagram_comment", senderUsername: "bob", senderId: "2",
-    text: "Можна віддалено?", proposedReply: "Привіт! У нас гібридний формат.",
-    categoryId: "3.2", tier: "A", confidence: 0.95, draftSource: "template",
-    recommendation: "reply", aiNote: null, needsHumanCheck: false,
-  }, { tier: "A", textVariants: [], hasPlaceholder: false } as unknown as Template);
-  console.log("\n----- card (template) -----\n" + text);
-  assert.doesNotMatch(text, /🤖|💡|⚠️/);
+// --- DM greeting ---
+test("greeting added only at conversation start", () => {
+  assert.equal(applyGreeting("Дякуємо, що написали 🙂", true), "Привіт! Дякуємо, що написали 🙂");
+  assert.equal(applyGreeting("Thanks for reaching out!", true), "Hi! Thanks for reaching out!");
+  assert.equal(applyGreeting("Привіт! Дякуємо", true), "Привіт! Дякуємо");
+  assert.equal(applyGreeting("Привіт! дякуємо, що написали", false), "Дякуємо, що написали");
+  assert.equal(applyGreeting("Добрий день, підкажемо", false), "Підкажемо");
+  assert.equal(applyGreeting("Вітаємо з підвищенням!", false), "Вітаємо з підвищенням!");
+  assert.equal(applyGreeting("Привітний колектив у нас", false), "Привітний колектив у нас");
 });

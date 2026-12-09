@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { generateDraftReply, type Recommendation } from "@/lib/draftReply";
 import { buildReactionDraft, isReactionOnly } from "@/lib/reaction";
 import { getCommentPostCaption } from "@/lib/meta";
+import { applyGreeting, CONVERSATION_GAP_MS } from "@/lib/greeting";
 import { SECTION_GUIDANCE, TEMPLATES } from "@/data/templates";
 import type { Template } from "@prisma/client";
 
@@ -163,15 +164,21 @@ function isEmojiOnlyText(text: string): boolean {
   return trimmed.length > 0 && EMOJI_ONLY_RE.test(trimmed);
 }
 
-/** True if this sender has no earlier IncomingEvent — i.e. this is the
- * opening message of the conversation, not a reply deeper in an existing
- * thread (where a "Привіт!" opener would feel out of place). */
-async function isFirstMessageInConversation(
-  senderConversationKey: string,
-  excludeEventId: string,
-): Promise<boolean> {
+/** True if this DM opens a conversation: the sender wrote nothing else in
+ * the last CONVERSATION_GAP_MS. Replies deeper in the same conversation —
+ * even hours apart — must not re-open with "Привіт!". */
+export async function isDmConversationStart(event: {
+  id: string;
+  senderConversationKey: string | null;
+}): Promise<boolean> {
+  if (!event.senderConversationKey) return true;
   const prior = await prisma.incomingEvent.findFirst({
-    where: { senderConversationKey, id: { not: excludeEventId } },
+    where: {
+      senderConversationKey: event.senderConversationKey,
+      id: { not: event.id },
+      createdAt: { gte: new Date(Date.now() - CONVERSATION_GAP_MS) },
+    },
+    select: { id: true },
   });
   return prior === null;
 }
@@ -185,9 +192,7 @@ async function shouldGreet(event: {
   if (event.source === "instagram_dm") {
     // Only greet on the first message of a DM conversation — mid-thread
     // replies shouldn't re-open with "Привіт!".
-    return event.senderConversationKey
-      ? isFirstMessageInConversation(event.senderConversationKey, event.id)
-      : true;
+    return isDmConversationStart(event);
   }
   if (event.source === "instagram_comment") {
     // A bare emoji reaction doesn't warrant a greeting; an actual comment does.
@@ -351,11 +356,17 @@ export async function prepareReply(event: {
     isRepeat: c.isRepeat,
   });
 
+  // DMs: greet only when the reply opens the conversation, never mid-thread.
+  const draft =
+    event.source === "instagram_dm"
+      ? applyGreeting(d.draft, await isDmConversationStart(event))
+      : d.draft;
+
   return {
     categoryId: c.categoryId,
     tier: c.tier,
     confidence: c.confidence,
-    proposedReply: d.draft,
+    proposedReply: draft,
     template: c.template,
     draftSource: d.source,
     recommendation: d.recommendation,
