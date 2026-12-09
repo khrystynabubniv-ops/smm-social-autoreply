@@ -19,6 +19,11 @@ export type TemplateDefinition = {
   question: string;
   textVariants: string[];
   hasPlaceholder?: boolean;
+  /** true — template is NOT offered as ready text (e.g. colleague names /
+   * contacts may be stale); the event still gets this categoryId, but the
+   * reply is an AI draft instead. Flip back to false once contacts are
+   * re-verified. */
+  disabled?: boolean;
 };
 
 export const SECTION_GUIDANCE: Record<string, string> = {
@@ -39,6 +44,7 @@ export const TEMPLATES: TemplateDefinition[] = [
     categoryId: "1.1",
     tier: "A",
     section: "Співпраця",
+    disabled: true, // імена/контакти колег могли застаріти — поки чернетка від AI
     question: "Запит щодо офісної співпраці (оренда, послуги, постачання тощо)",
     textVariants: [
       "Надішліть вашу пропозицію нашій Administrative Lead Поліні: polina.bila@uni.tech\nВона перегляне деталі й повернеться, якщо побачимо потенціал для співпраці.",
@@ -48,6 +54,7 @@ export const TEMPLATES: TemplateDefinition[] = [
     categoryId: "1.2",
     tier: "A",
     section: "Співпраця",
+    disabled: true, // імена/контакти колег могли застаріти — поки чернетка від AI
     question: "Медіа- або PR-запит (інтерв'ю, партнерство, публікація)",
     textVariants: [
       "Дякуємо за інтерес до Universe.\nНадішліть деталі нашій PR Manager Анастасії: anastasiia.slobodianiuk@uni.tech\nВона все перегляне й повернеться до вас.",
@@ -67,6 +74,7 @@ export const TEMPLATES: TemplateDefinition[] = [
     categoryId: "1.4",
     tier: "A",
     section: "Співпраця",
+    disabled: true, // імена/контакти колег могли застаріти — поки чернетка від AI
     question: "Підрядники з мерчу, заходів, корпоративних подарунків тощо",
     textVariants: [
       "Надішліть вашу пропозицію нашій Event Manager Марії в Telegram: @matarasiuk\nВона перегляне деталі й повернеться, якщо побачимо потенціал для співпраці.",

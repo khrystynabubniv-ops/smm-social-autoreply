@@ -7,7 +7,16 @@ const envSchema = z.object({
   META_PAGE_ACCESS_TOKEN: z
     .string()
     .min(1, "META_PAGE_ACCESS_TOKEN is required"),
-  META_IG_ACCOUNT_ID: z.string().min(1, "META_IG_ACCOUNT_ID is required"),
+  // Our own Instagram Business account id (== entry[].id in webhooks). Used
+  // to drop events authored by our own account. INSTAGRAM_ACCOUNT_ID is the
+  // canonical name; META_IG_ACCOUNT_ID is the older name, still accepted.
+  // Optional so a missing value doesn't take the service down — a loud
+  // warning is logged on boot instead (see src/instrumentation.ts).
+  INSTAGRAM_ACCOUNT_ID: z.string().optional(),
+  META_IG_ACCOUNT_ID: z.string().optional(),
+  // Comma-separated usernames of our own account(s), fallback for when an
+  // event carries a username but no id, e.g. "universe.group".
+  OWN_USERNAMES: z.string().optional(),
   TELEGRAM_BOT_TOKEN: z.string().min(1, "TELEGRAM_BOT_TOKEN is required"),
   // Comma-separated chat ids, e.g. "545781428,531942630" — every one of them
   // gets its own copy of every card and can act on it (send/edit/etc).
@@ -40,4 +49,22 @@ export function getEnv(): Env {
 
   cachedEnv = parsed.data;
   return cachedEnv;
+}
+
+/** Our own IG account id, or undefined if not configured. */
+export function getOwnAccountId(
+  env: Record<string, string | undefined> = process.env,
+): string | undefined {
+  const id = (env.INSTAGRAM_ACCOUNT_ID || env.META_IG_ACCOUNT_ID || "").trim();
+  return id || undefined;
+}
+
+/** Lower-cased, without leading "@". */
+export function getOwnUsernames(
+  env: Record<string, string | undefined> = process.env,
+): string[] {
+  return (env.OWN_USERNAMES ?? "")
+    .split(",")
+    .map((u) => u.trim().replace(/^@/, "").toLowerCase())
+    .filter(Boolean);
 }

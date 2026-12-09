@@ -14,7 +14,7 @@ model IncomingEvent {
   senderId          String // IG user id відправника
   senderUsername    String?
   text              String
-  status            String   @default("pending") // pending | sent | edited_sent
+  status            String   @default("pending") // pending | sent | edited_sent | skipped | processed (legacy Tier C)
   proposedReply     String?
   finalReply        String?
   telegramMessageIds Json? // { [chatId]: messageId } — одна картка на подію, але в кожному сповіщеному чаті
@@ -26,12 +26,25 @@ model IncomingEvent {
   confidence             Float?
   senderConversationKey  String? // `${source}:${senderId}`, для repeat-detection
 
+  // Чернетка відповіді
+  draftSource     String? // "template" | "ai" | "rule" | "fallback" | "human" (після ✏️ Редагувати)
+  recommendation  String? // "reply" | "ignore" | "delete" | "move_to_dm"
+  aiNote          String? // коротке пояснення для SMM-ниці
+  needsHumanCheck Boolean @default(false)
+  mediaId         String? // для коментарів: id медіа (посту), під яким залишено коментар
+
+  // ID відповіді, яку бот опублікував через API (comment id / DM message id) —
+  // щоб її webhook-відлуння не повернулося в Telegram як нова подія.
+  sentReplyExternalId String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([status])
   @@index([awaitingEditReply])
   @@index([senderConversationKey])
+  @@index([sentReplyExternalId])
+  @@index([mediaId])
 }
 
 model Template {
@@ -42,4 +55,5 @@ model Template {
   question       String // приклад питання з FAQ, для few-shot класифікації
   textVariants   String[] // один елемент для більшості; кілька — для 5.x і "двостанних" (3.1, 4.2, 3.6)
   hasPlaceholder Boolean  @default(false) // true якщо текст містить [щось] або потребує ручної перевірки перед відправкою
+  disabled       Boolean  @default(false) // true — шаблон не підставляється як готовий текст (напр. застарілі контакти), замість нього чернетка від AI
 }

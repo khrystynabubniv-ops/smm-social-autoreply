@@ -2,14 +2,23 @@ import { escapeHtml } from "@/lib/escapeHtml";
 import { prisma } from "@/lib/prisma";
 import type { Template } from "@prisma/client";
 
-const SOURCE_LABEL: Record<string, string> = {
-  instagram_dm: "DM",
-  instagram_comment: "коментар",
+const HEADER: Record<string, string> = {
+  instagram_dm: "💬 Нове повідомлення в директ від",
+  instagram_comment: "💬 Новий коментар від",
 };
 
 const TIER_LABEL: Record<string, string> = {
-  A: "низький ризик",
-  B: "сенситив",
+  A: "Tier A — низький ризик",
+  B: "Tier B — сенситив",
+  C: "Tier C — токсичний / критичний",
+  escalate: "повторне звернення / низька впевненість",
+};
+
+const RECOMMENDATION_LABEL: Record<string, string> = {
+  reply: "відповісти",
+  ignore: "ігнорувати",
+  delete: "видалити",
+  move_to_dm: "перенести в директ",
 };
 
 export type CardEvent = {
@@ -21,10 +30,14 @@ export type CardEvent = {
   categoryId: string | null;
   tier: string | null;
   confidence: number | null;
+  draftSource?: string | null;
+  recommendation?: string | null;
+  aiNote?: string | null;
+  needsHumanCheck?: boolean;
 };
 
-/** Looks up the Template row for an event's category, if any — used to know
- * hasPlaceholder / show the Tier C reference examples when rendering a card. */
+/** Looks up the Template row for an event's category, if any — used for
+ * hasPlaceholder and the "Приклади з FAQ" block when rendering a card. */
 export async function getEventTemplate(event: {
   categoryId: string | null;
 }): Promise<Template | null> {
@@ -40,89 +53,71 @@ function usernameLabel(event: CardEvent): string {
     : escapeHtml(event.senderId);
 }
 
+function categoryLine(event: CardEvent): string {
+  if (event.draftSource === "rule") return "Категорія: коротка реакція (без FAQ)";
+  if (!event.categoryId) {
+    return event.tier === "C"
+      ? `Категорія: не визначено (${TIER_LABEL.C})`
+      : "Категорія: не визначено";
+  }
+  const tier = event.tier ? TIER_LABEL[event.tier] : undefined;
+  return `Категорія: ${escapeHtml(event.categoryId)}${tier ? ` (${tier})` : ""}`;
+}
+
 /**
  * Renders the single Telegram message representing one IncomingEvent.
  * The same card is edited in place through its whole lifecycle (new ->
- * editing -> sent) rather than spawning a new message per step, so an
- * operator always sees exactly one message per Instagram interaction.
+ * editing -> sent / skipped) — one message per Instagram interaction.
  *
- * Rendering branches by tier:
- * - Tier C (toxic/critical): different header, reference examples instead of
- *   a proposed reply — never a "send" affordance.
- * - escalate / unclassified with no reply yet: flagged for a from-scratch
- *   human answer, no proposed-reply section.
- * - Everything else (Tier A/B, or escalate once the operator has typed a
- *   manual reply): normal card with a proposed reply.
+ * Every event has a proposed reply now (template, AI draft, rule-based
+ * reaction or fallback) and the same three buttons; Tier C no longer has a
+ * separate "no reply" format.
  */
 export function buildCardText(
   event: CardEvent,
   template: Template | null,
   extra?: string,
 ): string {
-  if (event.tier === "C") return buildTierCText(event, template, extra);
-
-  const kind = SOURCE_LABEL[event.source] ?? event.source;
-  const username = usernameLabel(event);
-
+  const header = HEADER[event.source] ?? `💬 ${escapeHtml(event.source)} від`;
   const lines = [
-    `💬 ${kind} від ${username}`,
+    `${header} ${usernameLabel(event)}`,
     `"${escapeHtml(event.text)}"`,
     "",
+    categoryLine(event),
   ];
 
-  const needsManualReply =
-    (event.tier === "escalate" || !event.tier) && !event.proposedReply;
+  const isAiDraft = event.draftSource === "ai" || event.draftSource === "fallback";
+  if (isAiDraft) lines.push("🤖 Чернетка від AI (шаблону в FAQ немає)");
+  if (event.draftSource === "human") lines.push("✏️ Відредаговано вручну");
 
-  if (needsManualReply) {
-    lines.push(
-      event.categoryId
-        ? `Категорія: ${escapeHtml(event.categoryId)} (низька впевненість${
-            event.confidence != null ? ` ${event.confidence.toFixed(2)}` : ""
-          } — потрібна ручна відповідь)`
-        : "Категорія: не визначено — потрібна ручна відповідь",
-    );
-  } else {
-    const categoryLine =
-      event.tier === "A" || event.tier === "B"
-        ? `Категорія: ${escapeHtml(event.categoryId ?? "?")} (Tier ${event.tier} — ${TIER_LABEL[event.tier]})`
-        : `Категорія: ${escapeHtml(event.categoryId ?? "не визначено")} (ручна відповідь)`;
-    lines.push(categoryLine);
+  lines.push(
+    "",
+    "Пропонована відповідь:",
+    event.proposedReply
+      ? `"${escapeHtml(event.proposedReply)}"`
+      : "— (немає, натисни ✏️ Редагувати)",
+  );
+
+  if (event.draftSource !== "template" && event.recommendation) {
+    const label = RECOMMENDATION_LABEL[event.recommendation] ?? event.recommendation;
     lines.push(
       "",
-      "Пропонована відповідь:",
-      `"${escapeHtml(event.proposedReply ?? "")}"`,
+      `💡 Рекомендація: ${escapeHtml(label)}${event.aiNote ? ` — ${escapeHtml(event.aiNote)}` : ""}`,
     );
-    if (template?.hasPlaceholder) {
-      lines.push("", "⚠️ Перевір дані перед відправкою.");
-    }
   }
 
-  if (extra) lines.push("", extra);
+  const placeholder = event.draftSource === "template" && template?.hasPlaceholder;
+  if (event.needsHumanCheck || placeholder) {
+    lines.push("⚠️ Перевір перед відправкою");
+  }
 
-  return lines.join("\n");
-}
-
-function buildTierCText(
-  event: CardEvent,
-  template: Template | null,
-  extra?: string,
-): string {
-  const kind = SOURCE_LABEL[event.source] ?? event.source;
-  const username = usernameLabel(event);
-
-  const lines = [
-    `🥊 Токсичний/критичний ${kind} від ${username}`,
-    `"${escapeHtml(event.text)}"`,
-    "",
-    `Категорія: ${escapeHtml(event.categoryId ?? "не визначено")}`,
-  ];
-
-  if (event.proposedReply) {
-    // Operator wrote a real reply via "✏️ Написати відповідь" — show it
-    // instead of the reference list once there's an actual answer to send.
-    lines.push("", "Відповідь:", `"${escapeHtml(event.proposedReply)}"`);
-  } else if (template && template.textVariants.length > 0) {
-    lines.push("", "Можливі приклади відповідей з FAQ (для довідки):");
+  // Tier C reference answers from the FAQ, kept under the draft as one block.
+  if (
+    template?.tier === "C" &&
+    event.draftSource !== "template" &&
+    template.textVariants.length > 0
+  ) {
+    lines.push("", "Приклади з FAQ (для довідки):");
     template.textVariants.forEach((variant, i) => {
       lines.push(`${i + 1}. "${escapeHtml(variant)}"`);
     });

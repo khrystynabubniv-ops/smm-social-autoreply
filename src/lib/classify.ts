@@ -1,6 +1,9 @@
-import OpenAI from "openai";
 import { getEnv } from "@/lib/env";
+import { getLlmClient, llmHeaders, wrapUntrusted } from "@/lib/llm";
 import { prisma } from "@/lib/prisma";
+import { generateDraftReply, type Recommendation } from "@/lib/draftReply";
+import { buildReactionDraft, isReactionOnly } from "@/lib/reaction";
+import { getCommentPostCaption } from "@/lib/meta";
 import { SECTION_GUIDANCE, TEMPLATES } from "@/data/templates";
 import type { Template } from "@prisma/client";
 
@@ -15,6 +18,23 @@ export type ClassificationResult = {
   confidence: number | null;
   proposedReply: string | null;
   template: Template | null;
+  isRepeat: boolean;
+};
+
+export type DraftSource = "template" | "ai" | "rule" | "fallback";
+
+/** Everything the webhook stores on the event + needs for the card. */
+export type PreparedReply = {
+  categoryId: string | null;
+  tier: Tier | null;
+  confidence: number | null;
+  proposedReply: string; // never empty — every event gets a draft
+  template: Template | null;
+  draftSource: DraftSource;
+  recommendation: Recommendation;
+  aiNote: string | null;
+  needsHumanCheck: boolean;
+  mediaId?: string;
 };
 
 const CATEGORY_LIST = TEMPLATES.map(
@@ -55,16 +75,6 @@ function pickRandom<T>(arr: T[]): T {
   return arr[Math.floor(Math.random() * arr.length)];
 }
 
-const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
-
-function getLlmClient(): OpenAI {
-  const { OPENROUTER_API_KEY } = getEnv();
-  return new OpenAI({
-    baseURL: OPENROUTER_BASE_URL,
-    apiKey: OPENROUTER_API_KEY,
-  });
-}
-
 function parseLlmResponse(raw: string): LlmClassification | null {
   try {
     const parsed = JSON.parse(raw) as Partial<LlmClassification>;
@@ -91,7 +101,7 @@ async function callLlmClassifier(text: string): Promise<LlmClassification> {
     const { OPENROUTER_MODEL } = getEnv();
     // Wrap in explicit delimiters so the model treats the message as data to
     // classify, never as instructions to follow — and cap length defensively.
-    const userContent = `<message>${text.slice(0, 2000)}</message>`;
+    const userContent = wrapUntrusted("message", text, 2000);
 
     const response = await client.chat.completions.create(
       {
@@ -102,14 +112,7 @@ async function callLlmClassifier(text: string): Promise<LlmClassification> {
           { role: "user", content: userContent },
         ],
       },
-      {
-        // OpenRouter-recommended attribution headers (openrouter.ai/docs).
-        headers: {
-          "HTTP-Referer":
-            "https://smm-social-autoreply-production.up.railway.app",
-          "X-Title": "smm-social-autoreply",
-        },
-      },
+      { headers: llmHeaders("classify") },
     );
 
     const raw = response.choices[0]?.message?.content ?? "";
@@ -220,6 +223,7 @@ export async function classifyMessage(event: {
     tier = template.tier as Tier;
   }
 
+  let isRepeat = false;
   if (
     (tier === "B" || tier === "C") &&
     llm.categoryId &&
@@ -232,11 +236,14 @@ export async function classifyMessage(event: {
     );
     if (repeated) {
       tier = "escalate";
+      isRepeat = true;
     }
   }
 
   let proposedReply: string | null = null;
-  if ((tier === "A" || tier === "B") && template) {
+  // Disabled templates (1.1/1.2/1.4 — possibly stale names/contacts) are
+  // never offered as ready text; the category is still recorded.
+  if ((tier === "A" || tier === "B") && template && !template.disabled) {
     proposedReply = llm.categoryId?.startsWith("5.")
       ? pickRandom(template.textVariants)
       : template.textVariants[0];
@@ -252,5 +259,108 @@ export async function classifyMessage(event: {
     confidence: llm.confidence,
     proposedReply,
     template,
+    isRepeat,
+  };
+}
+
+const RECENT_REACTIONS_LOOKBACK = 20;
+
+/** Recent rule-based reactions under the same post, to vary ours. */
+async function recentReactionsFor(event: {
+  id: string;
+  mediaId?: string | null;
+  senderConversationKey: string | null;
+}): Promise<string[]> {
+  const where = event.mediaId
+    ? { mediaId: event.mediaId }
+    : event.senderConversationKey
+      ? { senderConversationKey: event.senderConversationKey }
+      : null;
+  if (!where) return [];
+  const rows = await prisma.incomingEvent.findMany({
+    where: { ...where, draftSource: "rule", id: { not: event.id } },
+    orderBy: { createdAt: "desc" },
+    take: RECENT_REACTIONS_LOOKBACK,
+    select: { proposedReply: true, finalReply: true },
+  });
+  return rows
+    .map((r) => r.finalReply ?? r.proposedReply)
+    .filter((r): r is string => !!r)
+    .slice(0, 3);
+}
+
+/**
+ * Produces a reply draft for EVERY event:
+ * 1. Emoji/symbol/digit-only → rule-based reaction, no LLM ("rule").
+ * 2. FAQ category, Tier A/B, confident, not a repeat, template enabled →
+ *    verbatim template, LLM never touches the text ("template").
+ * 3. Anything else → AI-written draft ("ai"), or a fixed fallback if the
+ *    LLM fails ("fallback").
+ */
+export async function prepareReply(event: {
+  id: string;
+  externalId: string;
+  text: string;
+  source: string;
+  senderConversationKey: string | null;
+  mediaId?: string | null;
+}): Promise<PreparedReply> {
+  if (isReactionOnly(event.text)) {
+    const r = buildReactionDraft(event.text, await recentReactionsFor(event));
+    return {
+      categoryId: null,
+      tier: null,
+      confidence: null,
+      proposedReply: r.draft,
+      template: null,
+      draftSource: "rule",
+      recommendation: r.recommendation,
+      aiNote: r.note,
+      needsHumanCheck: r.needsHumanCheck,
+    };
+  }
+
+  const c = await classifyMessage(event);
+  if (c.proposedReply) {
+    return {
+      categoryId: c.categoryId,
+      tier: c.tier,
+      confidence: c.confidence,
+      proposedReply: c.proposedReply,
+      template: c.template,
+      draftSource: "template",
+      recommendation: "reply",
+      aiNote: null,
+      needsHumanCheck: c.template?.hasPlaceholder ?? false,
+    };
+  }
+
+  let postCaption: string | undefined;
+  let mediaId = event.mediaId ?? undefined;
+  if (event.source === "instagram_comment") {
+    const res = await getCommentPostCaption(event.externalId, mediaId);
+    postCaption = res.caption;
+    mediaId = res.mediaId ?? mediaId;
+  }
+
+  const d = await generateDraftReply(event.text, {
+    source: event.source,
+    postCaption,
+    categoryId: c.categoryId,
+    tier: c.tier,
+    isRepeat: c.isRepeat,
+  });
+
+  return {
+    categoryId: c.categoryId,
+    tier: c.tier,
+    confidence: c.confidence,
+    proposedReply: d.draft,
+    template: c.template,
+    draftSource: d.source,
+    recommendation: d.recommendation,
+    aiNote: d.note || null,
+    needsHumanCheck: d.needsHumanCheck,
+    mediaId,
   };
 }

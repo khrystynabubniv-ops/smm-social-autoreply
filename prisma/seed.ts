@@ -14,6 +14,7 @@ async function main() {
         question: t.question,
         textVariants: t.textVariants,
         hasPlaceholder: t.hasPlaceholder ?? false,
+        disabled: t.disabled ?? false,
       },
       update: {
         tier: t.tier,
@@ -21,6 +22,7 @@ async function main() {
         question: t.question,
         textVariants: t.textVariants,
         hasPlaceholder: t.hasPlaceholder ?? false,
+        disabled: t.disabled ?? false,
       },
     });
   }

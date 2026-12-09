@@ -2,17 +2,13 @@ import { buildCardText } from "@/lib/eventCard";
 import { prisma } from "@/lib/prisma";
 import {
   buildConfirmationKeyboard,
-  buildEscalateKeyboard,
-  buildTierCKeyboard,
   getChatIds,
   sendMessageToChats,
 } from "@/lib/telegram";
 import type { IncomingEvent, Template } from "@prisma/client";
 
-export function keyboardForTier(event: IncomingEvent) {
-  if (event.tier === "C") return buildTierCKeyboard(event.id);
-  if (event.tier === "escalate" || !event.tier)
-    return buildEscalateKeyboard(event.id);
+/** Same three buttons for every event (Tier A/B/C, AI draft, reaction). */
+export function keyboardForEvent(event: IncomingEvent) {
   return buildConfirmationKeyboard(event.id);
 }
 
@@ -29,7 +25,7 @@ export async function notifyTelegram(
   const messageIds = await sendMessageToChats(
     getChatIds(),
     buildCardText(event, template),
-    { inlineKeyboard: keyboardForTier(event) },
+    { inlineKeyboard: keyboardForEvent(event) },
   );
 
   await prisma.incomingEvent.update({

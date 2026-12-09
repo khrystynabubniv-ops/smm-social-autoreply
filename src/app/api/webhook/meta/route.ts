@@ -1,8 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getEnv } from "@/lib/env";
+import { getEnv, getOwnAccountId, getOwnUsernames } from "@/lib/env";
 import { isValidMetaSignature } from "@/lib/metaSignature";
-import { parseMetaPayload, type MetaWebhookPayload } from "@/lib/metaPayload";
-import { classifyMessage } from "@/lib/classify";
+import {
+  parseMetaPayload,
+  type MetaWebhookPayload,
+  type ParsedMetaEvent,
+} from "@/lib/metaPayload";
+import { prepareReply, type PreparedReply } from "@/lib/classify";
+import { FALLBACK_DRAFT } from "@/lib/draftReply";
+import { ownEventReason } from "@/lib/ownEvents";
 import { getInstagramUsername } from "@/lib/meta";
 import { prisma } from "@/lib/prisma";
 import { notifyTelegram } from "@/lib/notify";
@@ -60,20 +66,28 @@ async function processPayload(rawBody: string): Promise<void> {
     return;
   }
 
-  const { META_IG_ACCOUNT_ID } = getEnv();
-  const events = rawEvents.filter((event) => {
-    // Comments have no `is_echo` flag like DMs do — when we reply to a
-    // comment, that reply is itself a new comment authored by our own
-    // account, which fires another webhook event. Without this filter we'd
-    // notify ourselves about our own replies forever.
-    if (event.senderId === META_IG_ACCOUNT_ID) {
-      console.log(
-        `[webhook:meta] ignoring self-authored event: ${event.externalId}`,
-      );
-      return false;
+  const ownAccountId = getOwnAccountId();
+  if (!ownAccountId) {
+    const entryIds = [...new Set(rawEvents.map((e) => e.entryId).filter(Boolean))];
+    console.warn(
+      `[webhook:meta] INSTAGRAM_ACCOUNT_ID is not set — entry[].id in this payload: ${entryIds.join(", ") || "(none)"}`,
+    );
+  }
+
+  // Drop everything authored by our own account (bot replies, manual
+  // replies from the Universe account) BEFORE any DB write or Telegram card.
+  const events: ParsedMetaEvent[] = [];
+  for (const event of rawEvents) {
+    const reason = await ownEventReasonWithDb(event, {
+      ownAccountId,
+      ownUsernames: getOwnUsernames(),
+    });
+    if (reason) {
+      console.info(`[webhook:meta] ignored own event: ${reason}`);
+      continue;
     }
-    return true;
-  });
+    events.push(event);
+  }
 
   for (const parsed of events) {
     try {
@@ -93,22 +107,49 @@ async function processPayload(rawBody: string): Promise<void> {
           senderUsername,
           text: parsed.text,
           senderConversationKey: `${parsed.source}:${parsed.senderId}`,
+          mediaId: parsed.mediaId,
         },
       });
 
-      const classification = await classifyMessage(created);
+      // The event is stored; from here on it must reach Telegram WITH a
+      // draft no matter what fails (LLM, DB lookup, caption fetch...).
+      let reply: PreparedReply;
+      try {
+        reply = await prepareReply(created);
+      } catch (err) {
+        console.error(
+          `[webhook:meta] reply preparation failed for ${parsed.externalId}, using fallback draft`,
+          err,
+        );
+        reply = {
+          categoryId: null,
+          tier: null,
+          confidence: null,
+          proposedReply: FALLBACK_DRAFT.draft,
+          template: null,
+          draftSource: "fallback",
+          recommendation: FALLBACK_DRAFT.recommendation,
+          aiNote: FALLBACK_DRAFT.note,
+          needsHumanCheck: true,
+        };
+      }
 
       const updated = await prisma.incomingEvent.update({
         where: { id: created.id },
         data: {
-          categoryId: classification.categoryId,
-          tier: classification.tier,
-          confidence: classification.confidence,
-          proposedReply: classification.proposedReply,
+          categoryId: reply.categoryId,
+          tier: reply.tier,
+          confidence: reply.confidence,
+          proposedReply: reply.proposedReply,
+          draftSource: reply.draftSource,
+          recommendation: reply.recommendation,
+          aiNote: reply.aiNote,
+          needsHumanCheck: reply.needsHumanCheck,
+          mediaId: reply.mediaId ?? parsed.mediaId,
         },
       });
 
-      await notifyTelegram(updated, classification.template);
+      await notifyTelegram(updated, reply.template);
     } catch (err: unknown) {
       // Unique constraint violation on externalId = duplicate delivery from Meta, ignore.
       if (isUniqueConstraintError(err)) {
@@ -123,6 +164,26 @@ async function processPayload(rawBody: string): Promise<void> {
       );
     }
   }
+}
+
+/**
+ * ownEventReason + safety net for bot replies: an incoming event whose id
+ * matches a reply we published via the API (sentReplyExternalId) is ours.
+ */
+async function ownEventReasonWithDb(
+  event: ParsedMetaEvent,
+  config: Parameters<typeof ownEventReason>[1],
+): Promise<string | null> {
+  const reason = ownEventReason(event, config);
+  if (reason) return reason;
+
+  const sentByBot = await prisma.incomingEvent.findFirst({
+    where: { sentReplyExternalId: event.externalId },
+    select: { id: true },
+  });
+  return sentByBot
+    ? `externalId ${event.externalId} is our bot's sent reply (event ${sentByBot.id})`
+    : null;
 }
 
 function isUniqueConstraintError(err: unknown): boolean {

@@ -80,12 +80,26 @@ async function handleCallbackQuery(
     case "send_edited":
       await handleSend(callbackQuery, eventId, { edited: true });
       break;
+    case "skip":
+      await handleSkip(callbackQuery, eventId);
+      break;
+    // Legacy Tier C cards sent before the 3-button format still carry this.
     case "mark_processed":
       await handleMarkProcessed(callbackQuery, eventId);
       break;
     default:
       await answerCallbackQuery(callbackQuery.id);
   }
+}
+
+const DONE_STATUSES = ["sent", "edited_sent", "skipped", "processed"];
+
+function kyivTime(): string {
+  return new Date().toLocaleTimeString("uk-UA", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Europe/Kyiv",
+  });
 }
 
 function messageIdsOf(event: IncomingEvent): ChatMessageMap {
@@ -127,10 +141,23 @@ async function handleSend(
     return;
   }
 
-  const replyText = event.proposedReply ?? "";
+  if (DONE_STATUSES.includes(event.status)) {
+    await answerCallbackQuery(callbackQuery.id, "Вже опрацьовано");
+    return;
+  }
 
+  const replyText = (event.proposedReply ?? "").trim();
+  if (!replyText) {
+    await answerCallbackQuery(
+      callbackQuery.id,
+      "Немає тексту відповіді — натисни ✏️ Редагувати",
+    );
+    return;
+  }
+
+  let sentReplyExternalId: string | undefined;
   try {
-    await sendReplyToMeta(event, replyText);
+    sentReplyExternalId = await sendReplyToMeta(event, replyText);
   } catch (err) {
     console.error(
       `[webhook:telegram] failed to send reply for event ${eventId}`,
@@ -149,16 +176,44 @@ async function handleSend(
       status: edited ? "edited_sent" : "sent",
       finalReply: replyText,
       awaitingEditReply: false,
+      sentReplyExternalId: sentReplyExternalId ?? null,
     },
   });
 
   await answerCallbackQuery(callbackQuery.id, "Надіслано ✅");
 
-  const sentAt = new Date().toLocaleTimeString("uk-UA", {
-    hour: "2-digit",
-    minute: "2-digit",
+  await updateCard(updated, `✅ Надіслано о ${kyivTime()}`, {
+    inlineKeyboard: [],
   });
-  await updateCard(updated, `✅ Надіслано о ${sentAt}`, { inlineKeyboard: [] });
+}
+
+/** "🚫 Не відповідати" — nothing is sent to Meta. */
+async function handleSkip(
+  callbackQuery: NonNullable<TelegramUpdate["callback_query"]>,
+  eventId: string,
+) {
+  const event = await prisma.incomingEvent.findUnique({
+    where: { id: eventId },
+  });
+  if (!event) {
+    await answerCallbackQuery(callbackQuery.id, "Подію не знайдено");
+    return;
+  }
+  if (DONE_STATUSES.includes(event.status)) {
+    await answerCallbackQuery(callbackQuery.id, "Вже опрацьовано");
+    return;
+  }
+
+  const updated = await prisma.incomingEvent.update({
+    where: { id: eventId },
+    data: { status: "skipped", awaitingEditReply: false },
+  });
+
+  await answerCallbackQuery(callbackQuery.id, "Пропущено 🚫");
+
+  await updateCard(updated, `🚫 Пропущено о ${kyivTime()}`, {
+    inlineKeyboard: [],
+  });
 }
 
 async function handleEditRequest(
@@ -170,6 +225,10 @@ async function handleEditRequest(
   });
   if (!event) {
     await answerCallbackQuery(callbackQuery.id, "Подію не знайдено");
+    return;
+  }
+  if (DONE_STATUSES.includes(event.status)) {
+    await answerCallbackQuery(callbackQuery.id, "Вже опрацьовано");
     return;
   }
 
@@ -189,7 +248,7 @@ async function handleEditRequest(
   );
 }
 
-/** Tier C — dismiss without sending anything to Meta; reference only. */
+/** Legacy Tier C button — dismiss without sending anything to Meta. */
 async function handleMarkProcessed(
   callbackQuery: NonNullable<TelegramUpdate["callback_query"]>,
   eventId: string,
@@ -229,7 +288,13 @@ async function handleTextMessage(
 
   const updated = await prisma.incomingEvent.update({
     where: { id: event.id },
-    data: { proposedReply: draft, awaitingEditReply: false },
+    data: {
+      proposedReply: draft,
+      awaitingEditReply: false,
+      // The operator wrote this text — no longer an AI/template draft.
+      draftSource: "human",
+      needsHumanCheck: false,
+    },
   });
 
   // Fold the correction back into every copy instead of sending a new

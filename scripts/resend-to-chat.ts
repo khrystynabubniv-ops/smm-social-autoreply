@@ -15,7 +15,7 @@
  */
 import { prisma } from "../src/lib/prisma";
 import { buildCardText, getEventTemplate } from "../src/lib/eventCard";
-import { keyboardForTier } from "../src/lib/notify";
+import { keyboardForEvent } from "../src/lib/notify";
 import { sendMessage } from "../src/lib/telegram";
 import type { Prisma } from "@prisma/client";
 
@@ -39,7 +39,7 @@ async function main() {
 
   const template = await getEventTemplate(event);
   const sent = await sendMessage(chatId, buildCardText(event, template), {
-    inlineKeyboard: keyboardForTier(event),
+    inlineKeyboard: keyboardForEvent(event),
   });
 
   const existing: Prisma.JsonObject =

@@ -138,6 +138,7 @@ export async function answerCallbackQuery(
   });
 }
 
+/** Every card, whatever the tier: send / edit / don't reply. */
 export function buildConfirmationKeyboard(
   eventId: string,
 ): InlineKeyboardButton[][] {
@@ -146,9 +147,11 @@ export function buildConfirmationKeyboard(
       { text: "✅ Надіслати", callback_data: `send:${eventId}` },
       { text: "✏️ Редагувати", callback_data: `edit:${eventId}` },
     ],
+    [{ text: "🚫 Не відповідати", callback_data: `skip:${eventId}` }],
   ];
 }
 
+/** After a manual edit: send that version, edit again, or don't reply. */
 export function buildSendEditedKeyboard(
   eventId: string,
 ): InlineKeyboardButton[][] {
@@ -159,33 +162,9 @@ export function buildSendEditedKeyboard(
         callback_data: `send_edited:${eventId}`,
       },
     ],
-  ];
-}
-
-/** Tier "escalate" — no auto-picked template exists, only a from-scratch reply. */
-export function buildEscalateKeyboard(
-  eventId: string,
-): InlineKeyboardButton[][] {
-  return [
-    [{ text: "✏️ Написати відповідь", callback_data: `edit:${eventId}` }],
-  ];
-}
-
-/**
- * Tier C (toxic/critical) — never an auto-picked reply, but per the FAQ's own
- * playbook some of these DO warrant a real answer ("брехня про нас/наші
- * процеси — відповідаємо"), just always hand-written and reviewed. Reuses
- * the generic edit -> send_edited flow; "Позначити як опрацьовано" stays for
- * the ones that should just be dismissed (pure insults, baseless negativity).
- */
-export function buildTierCKeyboard(eventId: string): InlineKeyboardButton[][] {
-  return [
-    [{ text: "✏️ Написати відповідь", callback_data: `edit:${eventId}` }],
     [
-      {
-        text: "✅ Позначити як опрацьовано",
-        callback_data: `mark_processed:${eventId}`,
-      },
+      { text: "✏️ Редагувати", callback_data: `edit:${eventId}` },
+      { text: "🚫 Не відповідати", callback_data: `skip:${eventId}` },
     ],
   ];
 }

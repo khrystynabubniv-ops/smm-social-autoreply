@@ -8,6 +8,12 @@ export type ParsedMetaEvent = {
   senderId: string;
   senderUsername?: string;
   text: string;
+  /** entry[].id — the IG account the webhook is delivered for (= us). */
+  entryId?: string;
+  /** DM only: Meta marks messages sent FROM our account as echoes. */
+  isEcho?: boolean;
+  /** Comment only: the post (media) the comment is under. */
+  mediaId?: string;
 };
 
 // --- Minimal shapes for the parts of Meta's webhook payload we read. ---
@@ -46,6 +52,8 @@ type MetaCommentChangeValue = {
   id?: string; // comment id
   text?: string;
   from?: { id?: string; username?: string };
+  media?: { id?: string };
+  parent_id?: string;
 };
 
 type MetaChange = {
@@ -69,18 +77,27 @@ function pushDm(
   events: ParsedMetaEvent[],
   message: { mid?: string; text?: string; is_echo?: boolean } | undefined,
   senderId: string | undefined,
+  entryId: string | undefined,
 ): void {
-  if (message?.is_echo) return;
   const mid = message?.mid;
   const text = message?.text;
   if (!mid || !senderId || !text) return;
 
-  events.push({ source: "instagram_dm", externalId: mid, senderId, text });
+  events.push({
+    source: "instagram_dm",
+    externalId: mid,
+    senderId,
+    text,
+    entryId,
+    isEcho: message?.is_echo === true,
+  });
 }
 
 /**
  * Flattens a raw Meta webhook payload into our normalized event list.
- * Skips echoes (messages the Page itself sent) and anything missing an id.
+ * Skips anything missing an id/text. Echoes and own-account events are KEPT
+ * (flagged) — the webhook route filters them with an explicit log line, see
+ * `ownEventReason` in src/lib/ownEvents.ts.
  */
 export function parseMetaPayload(
   payload: MetaWebhookPayload,
@@ -90,7 +107,7 @@ export function parseMetaPayload(
   for (const entry of payload.entry ?? []) {
     // Real DM deliveries: classic Messenger Platform shape.
     for (const messaging of entry.messaging ?? []) {
-      pushDm(events, messaging.message, messaging.sender?.id);
+      pushDm(events, messaging.message, messaging.sender?.id, entry.id);
     }
 
     for (const change of entry.changes ?? []) {
@@ -98,7 +115,7 @@ export function parseMetaPayload(
         // Meta's dashboard "Test" button shape (not seen in real deliveries
         // yet, but documented — accept it defensively).
         const value = change.value as MetaMessageChangeValue;
-        pushDm(events, value.message, value.sender?.id);
+        pushDm(events, value.message, value.sender?.id, entry.id);
       } else if (change.field === "comments") {
         const value = change.value as MetaCommentChangeValue;
         const commentId = value.id;
@@ -112,6 +129,8 @@ export function parseMetaPayload(
           senderId,
           senderUsername: value.from?.username,
           text,
+          entryId: entry.id,
+          mediaId: value.media?.id,
         });
       }
     }
