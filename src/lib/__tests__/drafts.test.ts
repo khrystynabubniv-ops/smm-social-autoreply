@@ -133,10 +133,30 @@ test("AI-draft card: label, recommendation, check flag, FAQ examples", () => {
   }, tierC);
   console.log("\n----- card (AI, Tier C) -----\n" + text);
   assert.match(text, /💬 Новий коментар від @anna/);
-  assert.match(text, /🤖 Чернетка від AI/);
-  assert.match(text, /💡 Рекомендація: перенести в директ — Чутлива тема/);
-  assert.match(text, /⚠️ Перевір перед відправкою/);
+  assert.doesNotMatch(text, /🤖/);
+  assert.match(text, /💡 Рекомендація: перенести в директ/);
+  assert.match(text, /⚠️ Перевір перед відправкою — Чутлива тема/);
   assert.match(text, /Приклади з FAQ/);
+});
+
+test("uncategorised AI draft 'reply': no category, no AI label, no recommendation", () => {
+  const text = buildCardText({
+    source: "instagram_dm", senderUsername: null, senderId: "305",
+    text: "вам дякую!", proposedReply: "Дякуємо, що написали 🙂",
+    categoryId: null, tier: "escalate", confidence: 0.2, draftSource: "ai",
+    recommendation: "reply", aiNote: "Просто вдячне повідомлення", needsHumanCheck: false,
+  }, null);
+  console.log("\n----- card (AI, reply) -----\n" + text);
+  assert.doesNotMatch(text, /Категорія|🤖|💡|⚠️/);
+});
+
+test("reaction card: no category line", () => {
+  const text = buildCardText({
+    source: "instagram_comment", senderUsername: "k", senderId: "1", text: "4",
+    proposedReply: "🙌", categoryId: null, tier: null, confidence: null,
+    draftSource: "rule", recommendation: "reply", aiNote: "Просто реакція", needsHumanCheck: false,
+  }, null);
+  assert.doesNotMatch(text, /Категорія|💡/);
 });
 
 test("template card: no AI label, no recommendation line", () => {

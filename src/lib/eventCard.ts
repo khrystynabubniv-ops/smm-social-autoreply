@@ -53,13 +53,10 @@ function usernameLabel(event: CardEvent): string {
     : escapeHtml(event.senderId);
 }
 
-function categoryLine(event: CardEvent): string {
-  if (event.draftSource === "rule") return "Категорія: коротка реакція (без FAQ)";
-  if (!event.categoryId) {
-    return event.tier === "C"
-      ? `Категорія: не визначено (${TIER_LABEL.C})`
-      : "Категорія: не визначено";
-  }
+/** Only when a FAQ category was actually recognised — "не визначено" and
+ * the reaction label are noise on the card. */
+function categoryLine(event: CardEvent): string | null {
+  if (!event.categoryId || event.draftSource === "rule") return null;
   const tier = event.tier ? TIER_LABEL[event.tier] : undefined;
   return `Категорія: ${escapeHtml(event.categoryId)}${tier ? ` (${tier})` : ""}`;
 }
@@ -79,16 +76,10 @@ export function buildCardText(
   extra?: string,
 ): string {
   const header = HEADER[event.source] ?? `💬 ${escapeHtml(event.source)} від`;
-  const lines = [
-    `${header} ${usernameLabel(event)}`,
-    `"${escapeHtml(event.text)}"`,
-    "",
-    categoryLine(event),
-  ];
+  const lines = [`${header} ${usernameLabel(event)}`, `"${escapeHtml(event.text)}"`];
 
-  const isAiDraft = event.draftSource === "ai" || event.draftSource === "fallback";
-  if (isAiDraft) lines.push("🤖 Чернетка від AI (шаблону в FAQ немає)");
-  if (event.draftSource === "human") lines.push("✏️ Відредаговано вручну");
+  const category = categoryLine(event);
+  if (category) lines.push("", category);
 
   lines.push(
     "",
@@ -98,18 +89,24 @@ export function buildCardText(
       : "— (немає, натисни ✏️ Редагувати)",
   );
 
-  if (event.draftSource !== "template" && event.recommendation) {
+  // Kept short: "відповісти" is implied by the draft itself, so only the
+  // non-default recommendations (ignore / delete / move to DM) are shown.
+  const extraLines: string[] = [];
+  if (
+    event.draftSource !== "template" &&
+    event.recommendation &&
+    event.recommendation !== "reply"
+  ) {
     const label = RECOMMENDATION_LABEL[event.recommendation] ?? event.recommendation;
-    lines.push(
-      "",
-      `💡 Рекомендація: ${escapeHtml(label)}${event.aiNote ? ` — ${escapeHtml(event.aiNote)}` : ""}`,
-    );
+    extraLines.push(`💡 Рекомендація: ${escapeHtml(label)}`);
   }
 
   const placeholder = event.draftSource === "template" && template?.hasPlaceholder;
   if (event.needsHumanCheck || placeholder) {
-    lines.push("⚠️ Перевір перед відправкою");
+    const note = event.needsHumanCheck && event.aiNote ? ` — ${escapeHtml(event.aiNote)}` : "";
+    extraLines.push(`⚠️ Перевір перед відправкою${note}`);
   }
+  if (extraLines.length > 0) lines.push("", ...extraLines);
 
   // Tier C reference answers from the FAQ, kept under the draft as one block.
   if (
