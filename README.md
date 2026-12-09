@@ -11,10 +11,17 @@ MVP-прототип: приймає вхідні Instagram DM та комент
 підтвердження (`✅ Надіслати` / `✏️ Редагувати`), і за підтвердженням
 відправляє відповідь назад у Meta.
 
-AI (через OpenRouter) **лише класифікує** повідомлення за категоріями FAQ
-SMM — текст відповіді завжди береться дослівно з бази шаблонів (`Template`),
-LLM ніколи не генерує й не переформульовує сам текст. Див.
-`src/lib/classify.ts` і `src/data/templates.ts`.
+Кожне повідомлення отримує чернетку відповіді (`draftSource`):
+- `template` — Tier A/B, впевнено, не повтор, шаблон не `disabled`: текст
+  дослівно з `Template`, LLM його не чіпає;
+- `ai` — усе інше: `generateDraftReply()` (`src/lib/draftReply.ts`) пише
+  коротку загальну чернетку без фактів про компанію + рекомендацію;
+- `rule` — коментар лише зі смайликів/цифр/символів: коротка реакція без LLM
+  (`src/lib/reaction.ts`);
+- `fallback` — LLM упав або повернув невалідний JSON: стандартна чернетка з ⚠️;
+- `human` — SMM-ниця переписала текст через ✏️.
+
+Нічого не відправляється без натискання кнопки людиною.
 
 ## Стек
 
@@ -44,7 +51,8 @@ Health check: `curl http://localhost:3000/api/health`
 | `META_APP_SECRET`         | **Instagram app secret** з App Dashboard → Products → Instagram → API setup with Instagram login (окремий App ID/secret, не головного застосунку). Перевірка `X-Hub-Signature-256`.                                                          |
 | `META_VERIFY_TOKEN`       | Довільний рядок, вписуєш у Instagram → API setup with Instagram login → Configure webhooks → Verify Token.                                                                                                                                   |
 | `META_PAGE_ACCESS_TOKEN`  | Instagram User Access Token (`IGAA...`) з кроку "2. Generate access tokens" на тому ж екрані. Дозволи `instagram_business_basic` + `instagram_business_manage_comments`. Виклики йдуть через `graph.instagram.com`, не `graph.facebook.com`. |
-| `META_IG_ACCOUNT_ID`      | Числовий ID підключеного Instagram-акаунта (той самий, що поверне `GET /me` з токеном вище). Використовується, щоб ігнорувати власні відповіді акаунта — коментарі не мають `is_echo`, як DM, тож без цього бот сповіщав би сам про себе.    |
+| `INSTAGRAM_ACCOUNT_ID`    | ID нашого Instagram Business акаунта (= `entry[].id` у webhook; поки не задано, він логується на кожному webhook). Події, автор яких — наш акаунт, ігноруються до запису в БД. Старе ім'я `META_IG_ACCOUNT_ID` теж приймається. Якщо не задано — попередження на старті. |
+| `OWN_USERNAMES`           | Опційно: юзернейми нашого акаунта через кому — запасний фільтр власних подій.                                                                                                                                                                |
 | `TELEGRAM_BOT_TOKEN`      | Токен бота від `@BotFather`.                                                                                                                                                                                                                 |
 | `TELEGRAM_CHAT_IDS`       | Chat id через кому — усі, кому слати картки й хто може на них тиснути (наприклад, з `@userinfobot`): `545781428,531942630`.                                                                                                                  |
 | `TELEGRAM_WEBHOOK_SECRET` | Довільний секрет (`openssl rand -hex 32`), реєструється як `secret_token` у `setWebhook`.                                                                                                                                                    |
@@ -52,6 +60,15 @@ Health check: `curl http://localhost:3000/api/health`
 | `OPENROUTER_MODEL`        | Слаг моделі з openrouter.ai/models, за замовчуванням `anthropic/claude-sonnet-4.6`.                                                                                                                                                          |
 
 ## Флоу
+
+Власні події (коментар/DM від нашого акаунта, DM `is_echo`, id відповіді,
+яку опублікував бот — `sentReplyExternalId`) відкидаються на самому початку
+з логом `ignored own event: <причина>`.
+
+Картка в Telegram — один формат для всіх: категорія, мітка
+`🤖 Чернетка від AI`, пропонована відповідь, `💡 Рекомендація`, `⚠️ Перевір`,
+для Tier C — блок "Приклади з FAQ". Кнопки завжди `✅ Надіслати` /
+`✏️ Редагувати` / `🚫 Не відповідати` (статус `skipped`). Опис нижче — історичний.
 
 1. Meta шле подію (DM або коментар) на `POST /api/webhook/meta`.
 2. Підпис перевіряється (`X-Hub-Signature-256` + `META_APP_SECRET`), подія
