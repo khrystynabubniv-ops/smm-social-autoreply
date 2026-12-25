@@ -9,6 +9,7 @@ import {
   parseDraftResponse,
   STYLE_EXAMPLES,
   DRAFT_SYSTEM_PROMPT,
+  ALLOWED_RESOURCES,
 } from "@/lib/draftReply";
 import { buildCardText } from "@/lib/eventCard";
 import { applyGreeting } from "@/lib/greeting";
@@ -89,7 +90,9 @@ test("style examples contain no names/contacts/links/digits", () => {
   for (const e of STYLE_EXAMPLES) {
     assert.doesNotMatch(e, /\d|@|https?:|uni\.tech|Поліні|Анастасії|Марії/, e);
   }
-  assert.doesNotMatch(DRAFT_SYSTEM_PROMPT, /@uni\.tech|matarasiuk|polina|anastasiia/);
+  // only hello@uni.tech is allowed; no personal emails / names of colleagues
+  assert.deepEqual(DRAFT_SYSTEM_PROMPT.match(/[\w.+-]+@uni\.tech/g)?.filter((m) => m !== "hello@uni.tech") ?? [], []);
+  assert.doesNotMatch(DRAFT_SYSTEM_PROMPT, /matarasiuk|polina|anastasiia/i);
   assert.match(DRAFT_SYSTEM_PROMPT, /не копіюй з них факти/);
 });
 
@@ -160,4 +163,20 @@ test("greeting added only at conversation start", () => {
   assert.equal(applyGreeting("Добрий день, підкажемо", false), "Підкажемо");
   assert.equal(applyGreeting("Вітаємо з підвищенням!", false), "Вітаємо з підвищенням!");
   assert.equal(applyGreeting("Привітний колектив у нас", false), "Привітний колектив у нас");
+});
+
+test("allowed links/email pass the safety check; others still flagged", () => {
+  for (const draft of [
+    "Усі відкриті ролі тут: uni.tech/vacancies",
+    "Залиш заявку: https://jobs.ashbyhq.com/universe/form/want-universe-group, і ми напишемо, щойно буде роль.",
+    "Порекомендувати друга можна тут: https://jobs.ashbyhq.com/universe/form/refer-a-friend",
+    "Напишіть, будь ласка, на hello@uni.tech",
+  ]) {
+    const r = applySafetyChecks({ draft, recommendation: "reply", needsHumanCheck: false, note: "" });
+    assert.equal(r.needsHumanCheck, false, draft);
+  }
+  const bad = applySafetyChecks({ draft: "Пишіть на hello@uni.tech або hr@uni.tech, деталі на evil.com", recommendation: "reply", needsHumanCheck: false, note: "" });
+  assert.equal(bad.needsHumanCheck, true);
+  for (const r of ALLOWED_RESOURCES) assert.ok(DRAFT_SYSTEM_PROMPT.includes(r.value));
+  assert.ok(!DRAFT_SYSTEM_PROMPT.includes("ЧЕРНЕТКУ відповіді, яку людина перегляне"));
 });

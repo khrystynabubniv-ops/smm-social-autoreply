@@ -248,7 +248,10 @@ export async function classifyMessage(event: {
   let proposedReply: string | null = null;
   // Disabled templates (1.1/1.2/1.4 — possibly stale names/contacts) are
   // never offered as ready text; the category is still recorded.
-  if ((tier === "A" || tier === "B") && template && !template.disabled) {
+  // Templates with blanks ("[посилання]", "[назва програми]") always needed
+  // manual editing — those go to the AI draft, which can use the confirmed links.
+  const hasBlanks = template?.textVariants.some((v) => /\[[^\]]+\]/.test(v)) ?? false;
+  if ((tier === "A" || tier === "B") && template && !template.disabled && !hasBlanks) {
     proposedReply = llm.categoryId?.startsWith("5.")
       ? pickRandom(template.textVariants)
       : template.textVariants[0];
