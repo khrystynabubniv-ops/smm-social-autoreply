@@ -10,6 +10,7 @@ import {
   STYLE_EXAMPLES,
   DRAFT_SYSTEM_PROMPT,
   ALLOWED_RESOURCES,
+  FAQ_KNOWLEDGE,
 } from "@/lib/draftReply";
 import { buildCardText } from "@/lib/eventCard";
 import { applyGreeting } from "@/lib/greeting";
@@ -179,4 +180,15 @@ test("allowed links/email pass the safety check; others still flagged", () => {
   assert.equal(bad.needsHumanCheck, true);
   for (const r of ALLOWED_RESOURCES) assert.ok(DRAFT_SYSTEM_PROMPT.includes(r.value));
   assert.ok(!DRAFT_SYSTEM_PROMPT.includes("ЧЕРНЕТКУ відповіді, яку людина перегляне"));
+});
+
+test("FAQ knowledge: current facts in, agreed exclusions out", () => {
+  assert.ok(DRAFT_SYSTEM_PROMPT.includes("БАЗА ЗНАНЬ (FAQ)"));
+  for (const fact of ["гібридний формат", "Дія.City", "37,5 млн", "Genesis for Ukraine", "uni.tech/vacancies", "Компенсацію обговорюємо на співбесіді"]) {
+    assert.ok(DRAFT_SYSTEM_PROMPT.includes(fact), fact);
+  }
+  for (const gone of ["polina", "anastasiia", "matarasiuk", "Поліні", "Анастасії", "Марії", "join-universe-group", "Зараз набору немає"]) {
+    assert.ok(!DRAFT_SYSTEM_PROMPT.includes(gone), gone);
+  }
+  assert.doesNotMatch(FAQ_KNOWLEDGE, /\[[^\]]+\]/);
 });
