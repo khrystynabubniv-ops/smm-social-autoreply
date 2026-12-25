@@ -94,6 +94,7 @@ ${STYLE_EXAMPLES.map((e) => `- ${e.replace(/\n/g, " ")}`).join("\n")}
 const SOURCE_TEXT: Record<string, string> = {
   instagram_dm: "повідомлення в директ (instagram_dm)",
   instagram_comment: "коментар під постом (instagram_comment)",
+  linkedin_comment: "коментар під постом компанії в LinkedIn (linkedin_comment) — тон трохи стриманіший, професійний",
 };
 
 export function buildDraftUserMessage(text: string, context: DraftContext): string {

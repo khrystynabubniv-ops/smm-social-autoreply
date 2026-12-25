@@ -309,6 +309,7 @@ export async function prepareReply(event: {
   source: string;
   senderConversationKey: string | null;
   mediaId?: string | null;
+  postCaption?: string; // LinkedIn: post text already known from the poll
 }): Promise<PreparedReply> {
   if (isReactionOnly(event.text)) {
     const r = buildReactionDraft(event.text, await recentReactionsFor(event));
@@ -340,7 +341,7 @@ export async function prepareReply(event: {
     };
   }
 
-  let postCaption: string | undefined;
+  let postCaption: string | undefined = event.postCaption;
   let mediaId = event.mediaId ?? undefined;
   if (event.source === "instagram_comment") {
     const res = await getCommentPostCaption(event.externalId, mediaId);

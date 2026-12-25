@@ -1,7 +1,16 @@
 import { getOwnAccountId } from "@/lib/env";
 
 /** Runs once on server start (Next.js instrumentation hook). */
-export function register() {
+export async function register() {
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    try {
+      const { startLinkedInPoller } = await import("@/lib/linkedin/poll");
+      startLinkedInPoller();
+    } catch (err) {
+      console.error("[startup] LinkedIn poller not started", err);
+    }
+  }
+
   if (!getOwnAccountId()) {
     console.warn(
       "[startup] ⚠️ INSTAGRAM_ACCOUNT_ID is NOT set — the own-account filter " +

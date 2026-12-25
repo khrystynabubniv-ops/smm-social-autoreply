@@ -1,10 +1,12 @@
 import { escapeHtml } from "@/lib/escapeHtml";
 import { prisma } from "@/lib/prisma";
 import type { Template } from "@prisma/client";
+import { postUrl } from "@/lib/linkedin/parse";
 
 const HEADER: Record<string, string> = {
   instagram_dm: "💬 Нове повідомлення в директ",
   instagram_comment: "💬 Новий коментар",
+  linkedin_comment: "💼 Новий коментар у LinkedIn",
 };
 
 export type CardEvent = {
@@ -21,6 +23,7 @@ export type CardEvent = {
   aiNote?: string | null;
   needsHumanCheck?: boolean;
   createdAt?: Date;
+  mediaId?: string | null;
 };
 
 /** Looks up the Template row for an event's category, if any — used for
@@ -35,6 +38,12 @@ export async function getEventTemplate(event: {
 }
 
 function usernameLabel(event: CardEvent): string {
+  // LinkedIn doesn't let us read commenters' names — link to the post instead.
+  if (event.source === "linkedin_comment") {
+    return event.mediaId
+      ? `<a href="${escapeHtml(postUrl(event.mediaId)).replace(/"/g, "&quot;")}">автор у LinkedIn (відкрити пост)</a>`
+      : "автор у LinkedIn";
+  }
   return event.senderUsername
     ? `@${escapeHtml(event.senderUsername)}`
     : escapeHtml(event.senderId);

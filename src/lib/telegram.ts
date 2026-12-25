@@ -57,6 +57,7 @@ export async function sendMessage(
     chat_id: chatId,
     text,
     parse_mode: "HTML",
+    link_preview_options: { is_disabled: true },
   };
 
   if (options?.inlineKeyboard) {
@@ -80,6 +81,7 @@ export async function editMessageText(
     message_id: messageId,
     text,
     parse_mode: "HTML",
+    link_preview_options: { is_disabled: true },
     reply_markup: options?.inlineKeyboard
       ? { inline_keyboard: options.inlineKeyboard }
       : undefined,

@@ -117,6 +117,27 @@ curl -F "url=https://smm-social-autoreply-production.up.railway.app/api/webhook/
   "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setWebhook"
 ```
 
+## LinkedIn (коментарі під постами сторінки)
+
+LinkedIn не надсилає вебхуків для коментарів, тому сервіс сам опитує API кожні
+`LINKEDIN_POLL_MINUTES` хв (за замовчуванням 10): останні `LINKEDIN_POSTS_TO_WATCH`
+постів сторінки (5) → їхні коментарі та відповіді в гілках. Нові коментарі
+проходять той самий флоу (чернетка → картка «💼 Новий коментар у LinkedIn» → кнопки).
+Відповідь публікується від імені сторінки в ту саму гілку коментаря.
+
+Налаштування:
+1. LinkedIn Developer app з продуктом **Community Management API**; у вкладці Auth →
+   Authorized redirect URLs: `https://smm-social-autoreply-production.up.railway.app/api/linkedin/callback`.
+2. Railway: `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` (опц. `LINKEDIN_ORG_ID`,
+   якщо адмін керує кількома сторінками; `LINKEDIN_API_VERSION`, формат `YYYYMM`).
+3. Надіслати боту `/linkedin` → адмін сторінки відкриває посилання (діє 30 хв) і
+   погоджується. Токен зберігається в таблиці `LinkedInConnection`; оновлюється
+   автоматично, якщо LinkedIn видав refresh token, інакше бот нагадає за 7 днів
+   до завершення (~60 днів) — тоді знову `/linkedin`.
+
+Обмеження: API не віддає імена авторів коментарів, тому в картці замість @нікнейму —
+посилання на пост. Приватні повідомлення сторінці через API недоступні.
+
 ## Оновлення бази шаблонів
 
 Тексти живуть у `src/data/templates.ts` (дослівна копія Notion "FAQ SMM") і

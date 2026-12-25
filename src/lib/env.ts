@@ -24,6 +24,14 @@ const envSchema = z.object({
   TELEGRAM_WEBHOOK_SECRET: z
     .string()
     .min(1, "TELEGRAM_WEBHOOK_SECRET is required"),
+  // LinkedIn (optional — the integration stays off until these are set and
+  // a page admin has connected via the bot's /linkedin command).
+  LINKEDIN_CLIENT_ID: z.string().optional(),
+  LINKEDIN_CLIENT_SECRET: z.string().optional(),
+  LINKEDIN_ORG_ID: z.string().optional(), // numeric page id, if the admin manages several pages
+  LINKEDIN_API_VERSION: z.string().default("202611"), // LinkedIn-Version header, YYYYMM
+  LINKEDIN_POLL_MINUTES: z.coerce.number().min(1).default(10),
+  LINKEDIN_POSTS_TO_WATCH: z.coerce.number().min(1).max(50).default(5),
   OPENROUTER_API_KEY: z.string().min(1, "OPENROUTER_API_KEY is required"),
   OPENROUTER_MODEL: z.string().min(1).default("anthropic/claude-sonnet-4.6"),
 });

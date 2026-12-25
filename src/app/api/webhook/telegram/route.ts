@@ -1,11 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { sendReplyToMeta } from "@/lib/meta";
+import { sendReply } from "@/lib/sendReply";
+import { authorizeUrl, linkedInConfigured } from "@/lib/linkedin/api";
+import { createState } from "@/lib/linkedin/state";
+import { escapeHtml } from "@/lib/escapeHtml";
 import {
   answerCallbackQuery,
   buildSendEditedKeyboard,
   editMessageInChats,
   getChatIds,
+  sendMessage,
   type ChatMessageMap,
 } from "@/lib/telegram";
 import { buildCardText, getEventTemplate } from "@/lib/eventCard";
@@ -157,7 +161,7 @@ async function handleSend(
 
   let sentReplyExternalId: string | undefined;
   try {
-    sentReplyExternalId = await sendReplyToMeta(event, replyText);
+    sentReplyExternalId = await sendReply(event, replyText);
   } catch (err) {
     console.error(
       `[webhook:telegram] failed to send reply for event ${eventId}`,
@@ -165,7 +169,7 @@ async function handleSend(
     );
     await answerCallbackQuery(
       callbackQuery.id,
-      "❌ Помилка надсилання в Meta — див. логи",
+      "❌ Помилка надсилання — див. логи",
     );
     return;
   }
@@ -276,6 +280,11 @@ async function handleMarkProcessed(
 async function handleTextMessage(
   message: NonNullable<TelegramUpdate["message"]>,
 ) {
+  if (message.text?.trim().split("@")[0] === "/linkedin") {
+    await handleLinkedInCommand(message.chat.id);
+    return;
+  }
+
   // Find the (single, by design) event currently waiting on an edit reply.
   const event = await prisma.incomingEvent.findFirst({
     where: { awaitingEditReply: true },
@@ -302,4 +311,24 @@ async function handleTextMessage(
   await updateCard(updated, undefined, {
     inlineKeyboard: buildSendEditedKeyboard(updated.id),
   });
+}
+
+/** /linkedin — status + a one-time link for a page admin to (re)connect. */
+async function handleLinkedInCommand(chatId: number) {
+  if (!linkedInConfigured()) {
+    await sendMessage(
+      String(chatId),
+      "LinkedIn ще не налаштовано: додай у Railway LINKEDIN_CLIENT_ID і LINKEDIN_CLIENT_SECRET.",
+    );
+    return;
+  }
+  const conn = await prisma.linkedInConnection.findUnique({ where: { id: "default" } });
+  const status = conn
+    ? `Зараз підключено: ${escapeHtml(conn.organizationName ?? conn.organizationUrn)}, доступ до ${conn.expiresAt.toLocaleDateString("uk-UA", { timeZone: "Europe/Kyiv" })}.`
+    : "LinkedIn ще не підключено.";
+  const url = authorizeUrl(createState());
+  await sendMessage(
+    String(chatId),
+    `${status}\n\nЩоб підключити (або перепідключити) сторінку, адмін LinkedIn-сторінки відкриває це посилання протягом 30 хв:\n<a href="${escapeHtml(url).replace(/"/g, "&quot;")}">Підключити LinkedIn</a>`,
+  );
 }

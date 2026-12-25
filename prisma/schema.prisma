@@ -32,6 +32,7 @@ model IncomingEvent {
   aiNote          String? // коротке пояснення для SMM-ниці
   needsHumanCheck Boolean @default(false)
   mediaId         String? // для коментарів: id медіа (посту), під яким залишено коментар
+  parentExternalId String? // LinkedIn: URN батьківського коментаря (відповідь іде в ту саму гілку)
 
   // ID відповіді, яку бот опублікував через API (comment id / DM message id) —
   // щоб її webhook-відлуння не повернулося в Telegram як нова подія.
@@ -56,4 +57,19 @@ model Template {
   textVariants   String[] // один елемент для більшості; кілька — для 5.x і "двостанних" (3.1, 4.2, 3.6)
   hasPlaceholder Boolean  @default(false) // true якщо текст містить [щось] або потребує ручної перевірки перед відправкою
   disabled       Boolean  @default(false) // true — шаблон не підставляється як готовий текст (напр. застарілі контакти), замість нього чернетка від AI
+}
+
+// Підключення до LinkedIn-сторінки (один рядок, id = "default").
+model LinkedInConnection {
+  id                  String    @id @default("default")
+  accessToken         String
+  expiresAt           DateTime
+  refreshToken        String?
+  refreshExpiresAt    DateTime?
+  organizationUrn     String // urn:li:organization:123
+  organizationName    String?
+  connectedAt         DateTime  @default(now())
+  lastPolledAt        DateTime?
+  lastExpiryWarningAt DateTime?
+  updatedAt           DateTime  @updatedAt
 }
