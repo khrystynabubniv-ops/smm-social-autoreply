@@ -103,7 +103,10 @@ async function rest<T>(
   return { data: (text ? JSON.parse(text) : {}) as T, headers: res.headers };
 }
 
-const enc = encodeURIComponent;
+// Rest.li 2.0 needs "(" and ")" inside URN path keys percent-encoded too —
+// encodeURIComponent leaves them as-is ("Syntax exception in path variables").
+export const enc = (urn: string) =>
+  encodeURIComponent(urn).replace(/\(/g, "%28").replace(/\)/g, "%29");
 
 /** Pages the connected member administers: [{urn, name}] */
 export async function adminOrganizations(token: string): Promise<{ urn: string; name?: string }[]> {

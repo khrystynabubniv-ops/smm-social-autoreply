@@ -41,18 +41,33 @@ export async function pollLinkedIn(): Promise<void> {
     const { LINKEDIN_POSTS_TO_WATCH } = getEnv();
     const posts = await recentOrgPosts(conn.accessToken, conn.organizationUrn, LINKEDIN_POSTS_TO_WATCH);
 
+    // One broken post / thread must not stop the rest of the pass.
     for (const post of posts) {
-      const topLevel = await listComments(conn.accessToken, post.urn);
+      let topLevel: LinkedInComment[];
+      try {
+        topLevel = await listComments(conn.accessToken, post.urn);
+      } catch (err) {
+        console.error(`[linkedin] comments of ${post.urn} failed`, err);
+        continue;
+      }
       const candidates: LinkedInComment[] = [...topLevel];
       for (const c of topLevel) {
         if (c.replyCount > (seenReplyCounts.get(c.urn) ?? 0)) {
-          candidates.push(...(await listComments(conn.accessToken, c.urn)));
-          seenReplyCounts.set(c.urn, c.replyCount);
+          try {
+            candidates.push(...(await listComments(conn.accessToken, c.urn)));
+            seenReplyCounts.set(c.urn, c.replyCount);
+          } catch (err) {
+            console.error(`[linkedin] replies of ${c.urn} failed`, err);
+          }
         }
       }
       for (const comment of candidates) {
         if (comment.createdAt < since) continue;
-        await handleComment(comment, conn.organizationUrn, post.text);
+        try {
+          await handleComment(comment, conn.organizationUrn, post.text);
+        } catch (err) {
+          console.error(`[linkedin] handling ${comment.urn} failed`, err);
+        }
       }
     }
 

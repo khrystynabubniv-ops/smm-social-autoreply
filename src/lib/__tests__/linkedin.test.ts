@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseComment, postUrl } from "@/lib/linkedin/parse";
+import { enc } from "@/lib/linkedin/api";
 import { createState, verifyState } from "@/lib/linkedin/state";
 import { buildCardText } from "@/lib/eventCard";
 
@@ -46,4 +47,11 @@ test("LinkedIn card links to the post instead of a username", () => {
   assert.match(text, /<b>💼 Новий коментар у LinkedIn<\/b>/);
   assert.ok(text.includes(`<a href="${postUrl("urn:li:activity:123")}">`));
   assert.ok(text.includes("Cool &lt;team&gt;"));
+});
+
+test("comment URNs are fully encoded for Rest.li path keys", () => {
+  assert.equal(
+    enc("urn:li:comment:(urn:li:ugcPost:7536351634516287488,7536369778299625472)"),
+    "urn%3Ali%3Acomment%3A%28urn%3Ali%3AugcPost%3A7536351634516287488%2C7536369778299625472%29",
+  );
 });
