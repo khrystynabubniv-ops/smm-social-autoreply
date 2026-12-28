@@ -41,7 +41,7 @@ function usernameLabel(event: CardEvent): string {
   // LinkedIn doesn't let us read commenters' names — link to the post instead.
   if (event.source === "linkedin_comment") {
     return event.mediaId
-      ? `<a href="${escapeHtml(postUrl(event.mediaId)).replace(/"/g, "&quot;")}">автор у LinkedIn (відкрити пост)</a>`
+      ? `<a href="${escapeHtml(postUrl(event.mediaId)).replace(/"/g, "&quot;")}">відкрити пост</a>`
       : "автор у LinkedIn";
   }
   return event.senderUsername
